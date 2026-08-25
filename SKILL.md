@@ -1,9 +1,9 @@
 ---
-name: secure-build
-description: Use when building, changing, or shipping any website, app, API, database, form, lead magnet, funnel, or AI feature, and before every launch or deploy. Also use when the user mentions security, getting hacked, prompt injection, RLS, API keys, compliance, GDPR, CCPA, TCPA, privacy policy, or pre-launch review. Applies even to quick or throwaway builds that capture real user data or call paid APIs.
+name: securify
+description: Securify — security, data privacy, and legal compliance for anything you build or ship. Use when building, changing, or shipping any website, app, API, database, form, lead magnet, funnel, or AI feature, and before every launch or deploy. Also use when the user mentions security, Securify Score, scoring or grading an app, getting hacked, prompt injection, RLS, API keys, compliance, GDPR, CCPA, TCPA, ADA/WCAG accessibility, privacy policy, or pre-launch review. Applies even to quick or throwaway builds that capture real user data or call paid APIs.
 ---
 
-# Secure Build
+# Securify
 
 ## Overview
 
@@ -21,9 +21,20 @@ Three failure modes this skill prevents, in priority order:
 - Starting ANY build with a form, database, endpoint, webhook, payment, or AI call
 - Before every deploy or launch: run the Pre-Launch Gate (Step 3)
 - Auditing an existing app ("is this secure?")
+- Scoring an app ("what's my Securify Score?")
 - Wiring a lead magnet, opt-in page, chat widget, or tracking pixel
 
 Not needed only for: fully static content with zero data capture, zero tracking scripts, zero backend. If it has a pixel, a chat widget, or a form, it is in scope.
+
+## Step 0: Execution Model (how Securify runs)
+
+**Roles.** The strongest model in the session is the PLANNER and REVIEWER: it scopes the surface (Step 1), writes the remediation plan, and reviews every diff against the gates. The coding itself is delegated to coding subagents, one agent per layer or workstream (e.g. one for RLS policies, one for rate limiting, one for legal pages). In Claude Code that means the main session plans and reviews while Opus subagents implement (Agent tool with `model: "opus"`). The reviewer never rubber-stamps: each agent's diff is reviewed line-by-line against the relevant layer checklist before it merges. If subagents are unavailable, the main session does the implementation itself — the review discipline still applies (re-read the diff against the checklist before commit).
+
+**Version control safety — required before touching code:**
+1. The app must be a git repository. If not: `git init` and commit the current state first, so there is always a rollback point.
+2. The repo should have a GitHub remote (backup + history). If missing, offer to create one (`gh repo create`, private by default). Keep code repos out of cloud-synced folders (iCloud/Dropbox/OneDrive) — sync services corrupt git internals.
+3. ALL Securify work happens on a branch (`securify/<yyyy-mm-dd>` or per-fix branches), never directly on main. Commit per layer with descriptive messages so any single fix can be reverted independently.
+4. Merge to main only after the Pre-Launch Gate (Step 3) passes. Rollback is always available: revert the merge or delete the branch.
 
 ## Step 1: Scope the Surface
 
@@ -40,6 +51,7 @@ Identify what the build touches, then apply every matching layer:
 | Pixels, analytics, chat widget, session replay, video embeds | F (Legal) |
 | Subscriptions, trials, checkout | G (Payments) |
 | Webhooks in or out | C (Endpoints) |
+| A lead magnet, opt-in funnel, or login tool on Vercel/DigitalOcean | Read the matching blueprint: `references/vercel-blueprint.md` / `references/digitalocean-blueprint.md` |
 
 ## Step 2: The Non-Negotiables
 
@@ -49,7 +61,7 @@ These are never deferred to v2. They add minutes, not days. If one cannot be met
 2. **No secrets in git, ever.** `.env*` in `.gitignore` BEFORE the first commit. Gate: `git ls-files | grep -E '\.env'` must return nothing. If a secret was ever committed, rotate it immediately AND purge history; `.gitignore` does not untrack.
 3. **RLS on every table before go-live.** Supabase RLS is off by default on SQL-created tables. Gate: `select tablename from pg_tables where schemaname='public' and rowsecurity=false;` returns zero rows. The anon key is public by design; RLS is the only real control. service_role stays server-side only.
 4. **Rate limit anything that costs money or writes data.** Every AI endpoint, form handler, and auth route gets a per-IP (and per-user where possible) limit. An unauthenticated endpoint that calls a paid API is a free money printer for attackers; the abuse starts launch night, not "when it becomes a problem".
-5. **SSRF guard on every user-supplied URL fetched server-side.** Protocol allowlist (http/https), block localhost, 127.0.0.1, 0.0.0.0, 10., 172.16-31., 192.168., 169.254., .local, and re-check after redirects.
+5. **SSRF guard on every user-supplied URL fetched server-side.** Protocol allowlist (http/https), block localhost, 127.0.0.1, 0.0.0.0, 10., 172.16-31., 192.168., 169.254., .local — and the IPv6 equivalents: `::`, `::1`, `::ffff:0:0/96` (v4-mapped), `fe80::/10`, `fc00::/7`. A hostname regex is not enough: RESOLVE the host first and require every answer to be public (`127.0.0.1.nip.io` and rebinding domains look public), pin the vetted IP for the connection, and re-check after redirects.
 6. **Treat LLM input AND output as hostile.** User input and any retrieved content (scraped pages, PDFs, RAG chunks) wrapped in explicit data-not-instructions delimiters, never in the system prompt position. LLM output is untrusted: sanitize before rendering as HTML (rehype-sanitize/DOMPurify), parameterize before DB, never eval or shell it. No secrets or PII in system prompts; assume they leak.
 7. **Auth at every layer, ownership on every row.** Middleware is optimistic UX only (CVE-2025-29927 lesson): every page, API route, and server action re-checks the session itself AND checks the specific user owns the specific resource (IDOR). Every `'use server'` function is a public endpoint. Validate input with zod; TS types do not exist at runtime. Never build your own auth: Supabase Auth, Clerk, or Auth0. Exception: an anonymous public form (lead capture, contact) may be unauthenticated ONLY when it is write-only (no read path back to the data) and carries the full compensating set: captcha + honeypot + rate limit + input caps + spend caps.
 8. **Consent and legal pages at the point of capture.** Any form collecting PII links a privacy policy that matches the actual stack, consent checkboxes are unchecked by default, and the consent record (timestamp, IP, exact language) is logged. Commercial email has a working unsubscribe and postal address.
@@ -79,10 +91,19 @@ Copy-paste implementations for all of these: `references/code-patterns.md` (READ
 ### C. Endpoints, auth, webhooks
 - Session re-checked inside every route/action/page; resource ownership checked per row
 - zod validation on every input; length caps; generic 4xx/5xx messages
+- Mass assignment: allowlist exact updatable fields (zod `.pick()`), never write the whole request body (the `"role":"admin"` attack)
+- Prices and amounts resolved server-side from your own catalog; never trusted from the client
 - Tiered rate limits by sensitivity (auth strictest, then AI, then forms, then global)
+- Auth hardening: lock accounts after repeated failed logins, rate-limit password resets, expire reset links, invalidate all sessions on password change, uniform responses to prevent user enumeration, password minimum length + breach check (Supabase has one built in)
+- Session tokens in httpOnly cookies, never localStorage (native apps: secure storage, e.g. expo-secure-store)
+- CORS: explicit origin allowlist; never wildcard with credentials
+- CSRF tokens on state-changing routes (on top of the Origin/Host check)
+- Admin/debug routes: auth required, default admin routes removed, debug endpoints stripped from prod, directory listing disabled
+- File uploads: whitelist type and size, store in object storage outside the web root, never execute
 - Inbound webhooks: verify signature (Stripe constructEvent, HMAC with constant-time compare), reject unsigned, check timestamp for replay
 - Outbound webhooks: HMAC-signed
 - No long-lived tokens in query strings; security headers (CSP, HSTS, frame-ancestors); Origin/Host check on state-changing handlers
+- Edge protection on public apps: WAF (Cloudflare or platform) in front, an IP-block capability ready BEFORE launch night, Turnstile over reCAPTCHA
 - Framework patched: React 19.2.1+, Next 14.2.35/15.5.9/16.0.10+ lines (2025 RCE/middleware-bypass CVEs)
 
 ### D. AI / LLM / agents
@@ -92,6 +113,8 @@ Copy-paste implementations for all of these: `references/code-patterns.md` (READ
 - Tools: narrow typed schemas (IDs and enums, not free-form SQL/shell), read-only by default, deny-by-default allowlist, every invocation logged
 - Confused deputy: tool implementations re-check the acting USER's permissions; DB via the user's JWT (RLS), not service_role
 - Human confirmation for irreversible actions (send, delete, pay, CRM writes)
+- User-facing chatbots: crisis/self-harm response path required (~$1,000 per violation exposure)
+- Privacy policy discloses AI processing (undisclosed AI use runs ~$8k/user in demand letters)
 - RAG/vector stores scoped per tenant
 - Cost controls per Non-Negotiable 10
 
@@ -112,6 +135,9 @@ Copy-paste implementations for all of these: `references/code-patterns.md` (READ
 - Any face/voice/fingerprint AI feature: BIPA written consent + retention policy first
 - One-page breach plan exists (all 50 states have notice laws; CA: 30 days)
 - DPAs accepted with every processor holding PII (Supabase, Vercel, OpenAI, Anthropic, GHL, Google); keep a processor list
+- ADA/WCAG: serial plaintiffs target inaccessible sites, settlement demands $10k-50k; minimum WCAG 2.1 AA basics (alt text, contrast, keyboard navigation, form labels, focus states) + an accessibility statement page; an overlay widget alone is not a defense — fix the markup
+- Testimonials real and substantiated (FTC fine exposure up to ~$53k per fake review)
+- Retention promises enforced: if you promise deletion of uploads, actually purge them from storage (~$750/user exposure for files still sitting in a bucket)
 - Full detail: `references/compliance.md`
 
 ### G. Payments and subscriptions (FTC)
@@ -153,7 +179,28 @@ select tablename from pg_tables where schemaname='public' and rowsecurity=false;
 curl -s "https://<project>.supabase.co/rest/v1/<table>?select=*" -H "apikey: <ANON_KEY>"
 ```
 
-Manual checks: 6. every route/action has auth + ownership + zod; 7. AI endpoints have auth, rate limit, max_tokens, spend alert, kill switch; 8. forms have captcha + consent logging + privacy link; 9. no pre-consent pixels/replay/chat recording; 10. privacy policy + ToS live and accurate; unsubscribe works; 11. webhooks signature-verified; 12. backups restorable; breach plan exists; 13. Supabase Security Advisor clean.
+Manual checks: 6. every route/action has auth + ownership + zod; 7. AI endpoints have auth, rate limit, max_tokens, spend alert, kill switch; 8. forms have captcha + consent logging + privacy link; 9. no pre-consent pixels/replay/chat recording; 10. privacy policy + ToS live and accurate; unsubscribe works; 11. webhooks signature-verified; 12. backups restorable; breach plan exists; 13. Supabase Security Advisor clean; 14. admin/debug route sweep (no unauthenticated internal routes in prod); 15. CORS allowlist verified, no wildcard; 16. uploads validated (type+size) and stored outside web root; 17. ADA basics pass (alt text, contrast, keyboard nav, labels, focus states); 18. user-facing chatbot has a crisis/self-harm response.
+
+## The Audit Prompt
+
+For existing codebases, run this first (source: "20 Security Holes in Vibe-Coded Apps", murphmaxxing.com):
+
+> "Audit my codebase against every item in this skill's layer checklists. For each one, tell me whether my code has the problem, cite the specific file and line, and give me the fix. Don't change anything yet — report first."
+
+## Step 4: The Securify Score
+
+The audit output as one number an owner can act on: **0-100, one grade, one verdict.** Full registry, weights, and report format: `references/securify-score.md` (READ it before scoring; the pointer is the spec).
+
+Run order — do not skip a step, do not reorder:
+
+1. **Detect the stack.** Run the 8 detection probes in `securify-score.md` §3: `package.json` deps, `supabase/` dir, `vercel.json` / `.do/` / `Dockerfile`, forms in pages, AI SDK imports, Stripe and webhook routes, pixel/analytics snippets, email/SMS senders. Paste the output.
+2. **Build the applicable item set.** Map detections to layers. Items for a layer the app does not have are **N/A** and leave the denominator — but only on a strong negative you can evidence. A layer you did not look at is `unverified`, not N/A.
+3. **Run the script.** `bash scripts/securify-score.sh <target-dir>`. One `PASS`/`FAIL`/`SKIP` line per automatable item, keyed to registry IDs. Read-only.
+4. **Verify the rest read-only.** The agent resolves every remaining applicable item to pass / fail / unverified. Only a check that was RUN and whose output is recorded (`file:line`, command output, dashboard state) earns points. Never round `unverified` up to a pass.
+5. **Compute the score.** `100 × points earned / points applicable`. Blocker 10 (all ten Non-Negotiables, every Pre-Launch Gate line, every platform blueprint gate line), Major 3, Standard 1. **Any failed Blocker caps the score at 49 and stamps DO NOT SHIP.** 90+ A ship / 75-89 B ship after minors / 50-74 C fix majors first / under 50 or any blocker F.
+6. **Emit the report** in the template's exact shape: header (score, grade, blocker count, unverified count), one table per layer (ID, status, one-line finding with `file:line`), and "Top fixes by points recoverable" ranked with blockers first.
+
+The audit is **READ-ONLY**. Report, then stop. Fixes only after the owner approves, on a branch, by coding subagents, reviewed line-by-line — Step 0.
 
 ## Rationalization Table
 
@@ -183,8 +230,14 @@ Every one of these was observed verbatim from a capable agent building a lead ma
 - A "deliberately NOT doing" list that contains security items
 - Rendering LLM or user text into HTML without sanitization
 - A rate-limit or auth variable computed but never enforced
+- A deliverable PDF sitting publicly next to index.html instead of behind gated delivery
+- A form that auto-submits from URL parameters (consent + abuse problem)
 
 ## Supporting Files
 
+- `references/securify-score.md`: the Securify Score — item registry with stable IDs and weights, stack detection, three-state results, scoring math and grades, report template (Step 4)
+- `scripts/securify-score.sh`: runnable automatable subset — `bash scripts/securify-score.sh <target-dir>` emits one `PASS`/`FAIL`/`SKIP` line per check, keyed to registry IDs. Read-only; needs only git/grep/npm
 - `references/code-patterns.md`: copy-paste implementations (SSRF guard, rate limiting, AI proxy route, RLS templates, webhook verification, encrypt-at-rest, consent logging, sanitized rendering)
 - `references/compliance.md`: legal deep-dive (CAN-SPAM, TCPA, GDPR/CCPA, CIPA/VPPA/BIPA, FTC subscription rules, breach response, DPAs)
+- `references/vercel-blueprint.md`: secure lead-magnet + login-tool reference architectures on Vercel
+- `references/digitalocean-blueprint.md`: DO App Platform and Droplet hardening

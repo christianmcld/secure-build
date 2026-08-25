@@ -1,4 +1,4 @@
-# Secure Build: Compliance and Legal Reference
+# Securify: Compliance and Legal Reference
 
 The "don't get sued or fined" half of the skill. Current as of mid-2026. This is operating guidance, not legal advice; for real exposure (health data, biometrics, big lists) an hour with actual counsel is worth it.
 
@@ -43,11 +43,32 @@ Requirements for marketing SMS:
 | FTC health-data (GoodRx $1.5M, BetterHelp $7.8M): pixels on health-adjacent funnels, HIPAA not required | FTC action + state AGs | Zero ad pixels on pages revealing conditions or on intake forms in health/wellness/mental-health niches |
 | BIPA (IL): face/voice/fingerprint AI without written consent | $1,000-5,000 per violation | Written consent + published retention policy before any biometric feature |
 | Chatbot promises (Air Canada precedent) | You are bound by what your bot tells customers | ToS disclaimer that AI output may be inaccurate; bot scope limited; log conversations |
+| Fake or unsubstantiated testimonials/reviews (FTC rule) | ~$53k per fake review | Real, dated, substantiated testimonials only; disclose material connections |
+| Broken retention promises: files users were told are deleted still in storage | ~$750 per user | Scheduled purge job; verify deletion happens in every store (DB row AND bucket object) |
+
+## ADA / WCAG website accessibility
+
+Serial plaintiffs target small-business sites; typical settlement demand is $10k-50k. Private sites are sued under ADA Title III with WCAG 2.1 AA as the de facto standard (DOJ has formalized it for state/local government).
+
+Minimum bar, all checkable before launch:
+- Alt text on every meaningful image
+- 4.5:1 contrast on text
+- Full keyboard navigability (tab reaches everything)
+- Visible focus states
+- A label on every form field
+- Captions on video
+- No information conveyed by color alone
+- Accessible names on icon-only buttons
+- Publish an accessibility statement page with a contact for reporting issues
+
+Overlay widgets (accessiBe etc.) alone are not a defense and have drawn suits themselves; fix the underlying markup. Automated scan (Lighthouse/axe) + a keyboard-only pass before launch.
 
 ## ToS and privacy policy essentials
 
 - Generate a baseline with Termly/Iubenda, then EDIT it to match the actual stack; a policy promising "we never share your data" while the Meta pixel fires is itself an FTC deception hook
 - ToS must include: limitation of liability, acceptable use (including AI features), IP ownership, arbitration clause + class action waiver (materially blunts CIPA/VPPA class exposure), AI-inaccuracy disclaimer
+- User-facing AI chatbots need a crisis/self-harm response path: hand off to crisis resources, never freewheel (~$1,000 per violation)
+- Privacy policy must disclose AI processing; undisclosed AI use runs ~$8k per user in demand letters
 - App stores reject missing privacy policies; every declared data point must be accurate (analytics, crash logs, location, photos)
 - Trademark check before naming anything: Google + USPTO.gov search, or risk a cease-and-desist after the brand is built
 
